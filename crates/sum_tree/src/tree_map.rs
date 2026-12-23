@@ -99,18 +99,18 @@ impl<K: Clone + Ord, V: Clone> TreeMap<K, V> {
     }
 
     pub fn remove(&mut self, key: &K) -> Option<V> {
-        let mut removed = None;
         let mut cursor = self.0.cursor::<MapKeyRef<'_, K>>(());
         let key = MapKeyRef(Some(key));
         let mut new_tree = cursor.slice(&key, Bias::Left);
-        if key.cmp(&cursor.end(), ()) == Ordering::Equal {
-            removed = Some(cursor.item().unwrap().value.clone());
-            cursor.next();
+        if key.cmp(&cursor.end(), ()) != Ordering::Equal {
+            return None;
         }
+        let removed = cursor.item().unwrap().value.clone();
+        cursor.next();
         new_tree.append(cursor.suffix(), ());
         drop(cursor);
         self.0 = new_tree;
-        removed
+        Some(removed)
     }
 
     pub fn remove_range(&mut self, start: &impl MapSeekTarget<K>, end: &impl MapSeekTarget<K>) {
@@ -556,6 +556,28 @@ mod tests {
             );
             map.insert(-1, 0);
             assert_eq!(map.first(), Some((&-1, &0)));
+        }
+    }
+
+    #[test]
+    fn remove_missing_keeps_tree() {
+        for len in [0, 1, 4, 5, 100] {
+            let mut map = TreeMap::from_ordered_entries((0..len).map(|i| (i * 2, i)));
+            let snapshot = map.clone();
+            for key in -1..=len * 2 {
+                if key >= 0 && key < len * 2 && key % 2 == 0 {
+                    continue;
+                }
+                assert_eq!(map.remove(&key), None);
+                assert_eq!(map, snapshot);
+                assert!(Arc::ptr_eq(&map.0.0, &snapshot.0.0));
+            }
+            if len > 0 {
+                let key = (len / 2) * 2;
+                assert_eq!(map.remove(&key), Some(len / 2));
+                assert!(!map.contains_key(&key));
+                assert_eq!(snapshot.get(&key), Some(&(len / 2)));
+            }
         }
     }
 
